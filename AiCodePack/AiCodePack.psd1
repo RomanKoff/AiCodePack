@@ -30,11 +30,4 @@
         'aipack.cmd'
     )
 
-    PrivateData       = @{
-        PSData = @{
-            Tags       = @('LLM', 'AI', 'Codebase', 'Context', 'Packer', 'DeveloperTools', 'DotNet')
-            LicenseUri = 'https://github.com/RomanKoff/AiCodePack/blob/main/LICENSE'
-            ProjectUri = 'https://github.com/RomanKoff/AiCodePack'
-        }
-    }
 }
