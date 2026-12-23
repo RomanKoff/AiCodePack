@@ -72,7 +72,7 @@ function Export-AiCodebase {
             "llms.txt", ".editorconfig"
         )
         forceExcludeNames = @(
-            "package-lock.json", "yarn.lock", "aipack.config.json", "aipack.cmd"
+            "package-lock.json", "yarn.lock", "aipack.cmd"
         )
     }
 
@@ -207,6 +207,8 @@ function Export-AiCodebase {
         $_.Trim([char[]]@('\', '/')).Replace('/', '\')
     } | Where-Object { $_ -ne '' }
 
+    $configFileName = [System.IO.Path]::GetFileName($fullConfigPath)
+
     function Test-IsExcludedPath {
         param (
             [string]$FullPath,
@@ -214,6 +216,10 @@ function Export-AiCodebase {
         )
 
         if ($FullPath.StartsWith($outDirFullPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $true
+        }
+
+        if ($FullPath.Equals($fullConfigPath, [System.StringComparison]::OrdinalIgnoreCase)) {
             return $true
         }
 
@@ -253,25 +259,36 @@ function Export-AiCodebase {
         return $false
     }
 
-    function Test-ShouldIncludeFile {
+    function Test-IsExcludedFile {
         param ([System.IO.FileInfo]$File)
 
-        if (Test-IsExcludedPath -FullPath $File.FullName -IsDirectory $false) { return $false }
+        if (Test-IsExcludedPath -FullPath $File.FullName -IsDirectory $false) { return $true }
 
         $name = $File.Name
         $ext = $File.Extension
 
-        if ($config.forceExcludeNames -contains $name) { return $false }
+        if ($name -ieq $configFileName -or $name -ieq "aipack.config.json") { return $true }
+        if ($config.forceExcludeNames -contains $name) { return $true }
 
         foreach ($pattern in $config.excludePatterns) {
-            if ($name -like $pattern) { return $false }
+            if ($name -like $pattern) { return $true }
         }
 
-        if ($config.forceIncludeNames -contains $name) { return $true }
+        if ($config.forceIncludeNames -contains $name) { return $false }
 
-        if ($config.excludeExts -contains $ext) { return $false }
+        if ($config.excludeExts -contains $ext) { return $true }
 
-        return ($config.includeExts -contains $ext)
+        return $false
+    }
+
+    function Test-ShouldIncludeFile {
+        param ([System.IO.FileInfo]$File)
+
+        if (Test-IsExcludedFile -File $File) { return $false }
+
+        if ($config.forceIncludeNames -contains $File.Name) { return $true }
+
+        return ($config.includeExts -contains $File.Extension)
     }
 
     function Get-EstimatedTokens {
@@ -360,7 +377,7 @@ function Export-AiCodebase {
     # 1. Collect structure map
     $structFile = Join-Path $outDirFullPath "00_Structure.txt"
     $externalTreeLines = @($resolvedExternalFiles | ForEach-Object { Get-RelativePathFromRoot -TargetFullPath $_.FullName })
-    $localTreeLines = @(Get-ChildItem -Path $rootPath -Recurse -File | Where-Object { -not (Test-IsExcludedPath -FullPath $_.FullName -IsDirectory $false) } | ForEach-Object {
+    $localTreeLines = @(Get-ChildItem -Path $rootPath -Recurse -File | Where-Object { -not (Test-IsExcludedFile -File $_) } | ForEach-Object {
             $_.FullName.Replace($rootPath + "\", "")
         })
     $treeLines = $externalTreeLines + $localTreeLines
