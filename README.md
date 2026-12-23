@@ -21,8 +21,19 @@ Install-Module -Name AiCodePack -Scope CurrentUser
 
 *(If Windows blocks script execution on first run, allow local/signed scripts once via: `Set-ExecutionPolicy RemoteSigned -Scope CurrentUser`).*
 
-### Using `aipack.cmd` (Optional)
-Copy `AiCodePack/aipack.cmd` into any folder listed in your system `PATH` (or directly into a project root) to invoke `aipack` straight from `cmd.exe`.
+### Using `aipack.cmd` from `cmd.exe` (Optional)
+In PowerShell, `Export-AiCodebase` and `aipack` are immediately available in any folder. To make `aipack.cmd` globally accessible from classic `cmd.exe` as well, run this one-liner in PowerShell to add the installed module folder to your User `PATH`:
+
+```powershell
+\$cmdDir = Split-Path (Get-Module -ListAvailable AiCodePack | Select-Object -First 1).Path
+\$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if (userPath -notlike "*cmdDir*") {
+    [Environment]::SetEnvironmentVariable("Path", "userPath;cmdDir", "User")
+    Write-Host "Added to User PATH: \$cmdDir" -ForegroundColor Green
+}
+```
+
+*(Restart `cmd.exe` after running this. Note: because PowerShell Gallery installs modules into versioned folders like `...\AiCodePack\1.0.0`, you can alternatively copy `aipack.cmd` once into any permanent folder already in your `PATH`, such as `C:\Tools`).*
 
 ## Usage
 

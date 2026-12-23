@@ -21,8 +21,19 @@ Install-Module -Name AiCodePack -Scope CurrentUser
 
 *(Если при первом запуске в Windows сработает политика безопасности скриптов, выполните один раз: `Set-ExecutionPolicy RemoteSigned -Scope CurrentUser`).*
 
-### Использование `aipack.cmd` (опционально)
-Скопируйте файл `AiCodePack/aipack.cmd` в любую директорию, добавленную в переменную среды `PATH` (или в корень нужного проекта), чтобы вызывать `aipack` напрямую из `cmd.exe`.
+### Использование `aipack.cmd` в `cmd.exe` (опционально)
+В терминале PowerShell команды `Export-AiCodebase` и `aipack` доступны сразу в любой директории. Чтобы запускать `aipack` из любой папки в классической командной строке `cmd.exe`, выполните этот однострочник в PowerShell — он добавит папку установленного модуля в пользовательский `PATH`:
+
+```powershell
+\$cmdDir = Split-Path (Get-Module -ListAvailable AiCodePack | Select-Object -First 1).Path
+\$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if (userPath -notlike "*cmdDir*") {
+    [Environment]::SetEnvironmentVariable("Path", "userPath;cmdDir", "User")
+    Write-Host "Added to User PATH: \$cmdDir" -ForegroundColor Green
+}
+```
+
+*(После выполнения перезапустите окно `cmd.exe`. Примечание: поскольку PowerShell Gallery устанавливает модуль в папку с номером версии, например `...\AiCodePack\1.0.0`, при желании можно просто один раз скопировать `aipack.cmd` в любую постоянную папку утилит, уже добавленную в `PATH`, например `C:\Tools`).*
 
 ## Использование
 
