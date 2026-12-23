@@ -51,7 +51,7 @@ function Export-AiCodebase {
         externalFiles     = @()
         includeExts       = @(
             ".cs", ".cshtml", ".razor", ".csproj", ".sln", ".slnx",
-            ".props", ".targets", ".json", ".xml",
+            ".props", ".targets", ".json", ".xml", ".xsd",
             ".resx", ".js", ".css", ".scss", ".ts", ".html", ".md",
             ".ps1", ".psm1", ".psd1"
         )
