@@ -5,7 +5,8 @@ function Export-AiCodebase {
     .DESCRIPTION
         Scans the current working directory, generates a full file tree (00_Structure.txt),
         and bundles source files into structured text chunks grouped by top-level directories
-        or into a single stream, automatically splitting oversized bundles into numbered parts.
+        or into a single stream. Supports .gitignore rules, aipack.config.json, auto-chunking,
+        and approximate token estimation.
     .PARAMETER OutputDir
         Target output directory name or relative path. Defaults to '_ai-codebase'.
     .PARAMETER ConfigPath
@@ -16,12 +17,14 @@ function Export-AiCodebase {
         Maximum number of source files per output bundle before splitting. 0 disables limit.
     .PARAMETER SingleFile
         If specified, packs all matching files into a unified stream (codebase_All.txt / codebase_All_001.txt).
+    .PARAMETER NoGitignore
+        If specified, ignores the root .gitignore file even if useGitignore is enabled in config.
     .PARAMETER Init
         Generates a default 'aipack.config.json' file in the current working directory and exits.
     .EXAMPLE
         Export-AiCodebase
     .EXAMPLE
-        aipack -MaxFileSizeKB 150 -MaxFilesPerChunk 25
+        aipack -MaxFileSizeKB 150 -NoGitignore
     #>
     [CmdletBinding()]
     param (
@@ -30,6 +33,7 @@ function Export-AiCodebase {
         [int]$MaxFileSizeKB = 250,
         [int]$MaxFilesPerChunk = 40,
         [switch]$SingleFile,
+        [switch]$NoGitignore,
         [switch]$Init
     )
 
@@ -40,6 +44,7 @@ function Export-AiCodebase {
         outputDir         = $OutputDir
         maxFileSizeKB     = $MaxFileSizeKB
         maxFilesPerChunk  = $MaxFilesPerChunk
+        useGitignore      = $true
         excludeDirs       = @(
             "bin", "obj", ".vs", ".git", ".github", ".idea",
             "node_modules", "packages", "TestResults", "logs", "_temp"
@@ -106,6 +111,7 @@ function Export-AiCodebase {
     $effectiveOutDirName = if ($PSBoundParameters.ContainsKey('OutputDir')) { $OutputDir } else { $config.outputDir }
     $effectiveMaxKB = if ($PSBoundParameters.ContainsKey('MaxFileSizeKB')) { $MaxFileSizeKB } else { [int]$config.maxFileSizeKB }
     $effectiveMaxFiles = if ($PSBoundParameters.ContainsKey('MaxFilesPerChunk')) { $MaxFilesPerChunk } else { [int]$config.maxFilesPerChunk }
+    $effectiveUseGitignore = if ($NoGitignore) { $false } else { [bool]$config.useGitignore }
     $maxBytes = $effectiveMaxKB * 1024
 
     $outDirFullPath = if ([System.IO.Path]::IsPathRooted($effectiveOutDirName)) {
@@ -113,6 +119,48 @@ function Export-AiCodebase {
     }
     else {
         Join-Path $rootPath $effectiveOutDirName
+    }
+
+    # Parse .gitignore rules if enabled
+    $gitignoreRules = @()
+    $gitignorePath = Join-Path $rootPath ".gitignore"
+    if ($effectiveUseGitignore -and (Test-Path $gitignorePath)) {
+        $rawLines = Get-Content -Path $gitignorePath -Encoding utf8
+        foreach ($line in $rawLines) {
+            $trimmed = $line.Trim()
+            if ([string]::IsNullOrWhiteSpace($trimmed) -or $trimmed.StartsWith("#")) { continue }
+
+            $isNegation = $false
+            if ($trimmed.StartsWith("!")) {
+                $isNegation = $true
+                $trimmed = $trimmed.Substring(1).Trim()
+            }
+
+            $dirOnly = $trimmed.EndsWith("/")
+            $cleanPattern = $trimmed.Trim([char[]]@('\', '/')).Replace('\', '/')
+            if ([string]::IsNullOrWhiteSpace($cleanPattern)) { continue }
+
+            $isAnchored = $trimmed.StartsWith("/") -or ($cleanPattern.IndexOf('/') -ge 0)
+
+            # Convert gitignore glob to regex
+            $regexBody = [regex]::Escape($cleanPattern)
+            $regexBody = $regexBody.Replace('\*\*/', '(.+/)?').Replace('/\*\*', '(/.+)?').Replace('\*\*', '.*')
+            $regexBody = $regexBody.Replace('\*', '[^/]*').Replace('\?', '[^/]')
+
+            $fullRegex = if ($isAnchored) {
+                if ($dirOnly) { "^$regexBody(/.*)?$" } else { "^$regexBody(/.*)?$" }
+            }
+            else {
+                if ($dirOnly) { "(^|.*/)$regexBody(/.*)?$" } else { "(^|.*/)$regexBody(/.*)?$" }
+            }
+
+            $gitignoreRules += [PSCustomObject]@{
+                Regex      = $fullRegex
+                IsNegation = $isNegation
+                DirOnly    = $dirOnly
+            }
+        }
+        Write-Host "Applied .gitignore rules ($($gitignoreRules.Count) patterns)" -ForegroundColor Cyan
     }
 
     # Prepare exclusion lists
@@ -129,7 +177,10 @@ function Export-AiCodebase {
     } | Where-Object { $_ -ne '' }
 
     function Test-IsExcludedPath {
-        param ([string]$FullPath)
+        param (
+            [string]$FullPath,
+            [bool]$IsDirectory = $false
+        )
 
         if ($FullPath.StartsWith($outDirFullPath, [System.StringComparison]::OrdinalIgnoreCase)) {
             return $true
@@ -148,13 +199,34 @@ function Export-AiCodebase {
             }
         }
 
+        if ($gitignoreRules.Count -gt 0) {
+            $unixRelPath = $relPath.Replace('\', '/')
+            $ignoredByGit = $false
+            foreach ($rule in $gitignoreRules) {
+                if ($rule.DirOnly -and (-not $IsDirectory)) {
+                    # DirOnly rule still matches files inside that directory via (/.*)?$
+                    $parentDir = [System.IO.Path]::GetDirectoryName($unixRelPath)
+                    if ([string]::IsNullOrEmpty($parentDir)) { continue }
+                    if ($parentDir.Replace('\', '/') -match $rule.Regex) {
+                        $ignoredByGit = -not $rule.IsNegation
+                    }
+                }
+                else {
+                    if ($unixRelPath -match $rule.Regex) {
+                        $ignoredByGit = -not $rule.IsNegation
+                    }
+                }
+            }
+            if ($ignoredByGit) { return $true }
+        }
+
         return $false
     }
 
     function Test-ShouldIncludeFile {
         param ([System.IO.FileInfo]$File)
 
-        if (Test-IsExcludedPath $File.FullName) { return $false }
+        if (Test-IsExcludedPath -FullPath $File.FullName -IsDirectory $false) { return $false }
 
         $name = $File.Name
         $ext = $File.Extension
@@ -172,6 +244,22 @@ function Export-AiCodebase {
         return ($config.includeExts -contains $ext)
     }
 
+    function Get-EstimatedTokens {
+        param ([string]$Text)
+        if ([string]::IsNullOrEmpty($Text)) { return 0 }
+        return [int][Math]::Ceiling($Text.Length / 3.8)
+    }
+
+    # Prepare output directory
+    if (Test-Path $outDirFullPath) {
+        Remove-Item -Path "$outDirFullPath\*" -Force -Recurse
+    }
+    else {
+        New-Item -ItemType Directory -Path $outDirFullPath | Out-Null
+    }
+
+    $script:bundleStats = @()
+
     function Write-ChunkedFiles {
         param (
             [System.IO.FileInfo[]]$Files,
@@ -183,6 +271,7 @@ function Export-AiCodebase {
         $chunkIndex = 1
         $currentFilesCount = 0
         $currentBytes = 0
+        $currentTokens = 0
         $isSplit = $false
         $currentOutFile = Join-Path $outDirFullPath "$BaseName.txt"
 
@@ -194,11 +283,19 @@ function Export-AiCodebase {
             $header = "`n================================================================================`nFILE: $relPath`n================================================================================"
             $entryText = "$header`n$rawContent"
             $entryBytes = [System.Text.Encoding]::UTF8.GetByteCount($entryText)
+            $entryTokens = Get-EstimatedTokens -Text $entryText
 
             $exceedsSize = ($maxBytes -gt 0) -and (($currentBytes + $entryBytes) -gt $maxBytes)
             $exceedsCount = ($effectiveMaxFiles -gt 0) -and (($currentFilesCount + 1) -gt $effectiveMaxFiles)
 
             if ($currentFilesCount -gt 0 -and ($exceedsSize -or $exceedsCount)) {
+                $script:bundleStats += [PSCustomObject]@{
+                    Bundle   = [System.IO.Path]::GetFileName($(if (-not $isSplit) { "$BaseName`_001.txt" } else { $currentOutFile }))
+                    Files    = $currentFilesCount
+                    SizeKB   = [Math]::Round($currentBytes / 1KB, 1)
+                    EstToken = $currentTokens
+                }
+
                 if (-not $isSplit) {
                     $firstChunkPath = Join-Path $outDirFullPath ("{0}_001.txt" -f $BaseName)
                     Move-Item -Path $currentOutFile -Destination $firstChunkPath -Force
@@ -209,6 +306,7 @@ function Export-AiCodebase {
                 $currentOutFile = Join-Path $outDirFullPath ("{0}_{1:D3}.txt" -f $BaseName, $chunkIndex)
                 $currentFilesCount = 0
                 $currentBytes = 0
+                $currentTokens = 0
             }
 
             $header | Out-File -FilePath $currentOutFile -Append -Encoding utf8
@@ -216,22 +314,24 @@ function Export-AiCodebase {
 
             $currentFilesCount++
             $currentBytes += $entryBytes
+            $currentTokens += $entryTokens
+        }
+
+        if ($currentFilesCount -gt 0) {
+            $script:bundleStats += [PSCustomObject]@{
+                Bundle   = [System.IO.Path]::GetFileName($currentOutFile)
+                Files    = $currentFilesCount
+                SizeKB   = [Math]::Round($currentBytes / 1KB, 1)
+                EstToken = $currentTokens
+            }
         }
     }
 
-    # Prepare output directory
-    if (Test-Path $outDirFullPath) {
-        Remove-Item -Path "$outDirFullPath\*" -Force -Recurse
-    }
-    else {
-        New-Item -ItemType Directory -Path $outDirFullPath | Out-Null
-    }
-
-    # 1. Project structure map
+    # 1. Collect structure map
     $structFile = Join-Path $outDirFullPath "00_Structure.txt"
-    Get-ChildItem -Path $rootPath -Recurse -File | Where-Object { -not (Test-IsExcludedPath $_.FullName) } | ForEach-Object {
+    $treeLines = @(Get-ChildItem -Path $rootPath -Recurse -File | Where-Object { -not (Test-IsExcludedPath -FullPath $_.FullName -IsDirectory $false) } | ForEach-Object {
         $_.FullName.Replace($rootPath + "\", "")
-    } | Out-File -FilePath $structFile -Encoding utf8
+    })
 
     if ($SingleFile) {
         $allFiles = @(Get-ChildItem -Path $rootPath -Recurse -File | Where-Object { Test-ShouldIncludeFile $_ })
@@ -243,13 +343,29 @@ function Export-AiCodebase {
         Write-ChunkedFiles -Files $rootFiles -BaseName "codebase_00_Root"
 
         # 3. Top-level directories
-        Get-ChildItem -Path $rootPath -Directory | Where-Object { -not (Test-IsExcludedPath $_.FullName) } | ForEach-Object {
+        Get-ChildItem -Path $rootPath -Directory | Where-Object { -not (Test-IsExcludedPath -FullPath $_.FullName -IsDirectory $true) } | ForEach-Object {
             $dirName = $_.Name
             $dirFiles = @(Get-ChildItem -Path $_.FullName -Recurse -File | Where-Object { Test-ShouldIncludeFile $_ })
             Write-ChunkedFiles -Files $dirFiles -BaseName "codebase_$dirName"
         }
     }
 
+    # Write 00_Structure.txt with summary header
+    $totalFiles = ($script:bundleStats | Measure-Object -Property Files -Sum).Sum
+    $totalTokens = ($script:bundleStats | Measure-Object -Property EstToken -Sum).Sum
+    $summaryHeader = @(
+        "# AI CODEBASE SUMMARY"
+        "# Packed files: $totalFiles | Estimated tokens: ~$totalTokens"
+        "# ================================================================================"
+        ""
+    )
+    ($summaryHeader + $treeLines) | Out-File -FilePath $structFile -Encoding utf8
+
+    # Print summary table to console
+    if ($script:bundleStats.Count -gt 0) {
+        $script:bundleStats | Format-Table -AutoSize
+        Write-Host "Total packed files: $totalFiles | Estimated tokens: ~$totalTokens" -ForegroundColor Yellow
+    }
     Write-Host "Done! Codebase packed into: $outDirFullPath" -ForegroundColor Green
 }
 

@@ -7,3 +7,5 @@ aipack.config.json
 *.suo
 Thumbs.db
 .DS_Store
+
+**/_Dev/

@@ -9,6 +9,8 @@ A lightweight, fast, pure PowerShell tool (with zero Node.js or Python dependenc
 * **Automatic Project Map (`00_Structure.txt`):** Generates a clean file tree of your entire solution respecting all exclusion filters.
 * **Smart Grouping & Auto-Chunking:** Splits source code into separate bundles for root files (`codebase_00_Root.txt`) and top-level directories (`codebase_<DirName>.txt`), or merges everything into a unified stream (`-SingleFile`). Automatically splits oversized bundles into numbered parts (`_001`, `_002`) based on size and file count limits without cutting files mid-content.
 * **Flexible Filtering:** Supports exclusions by global directory names, exact relative paths, file extensions, filename wildcards (`*.Designer.cs`, `*.g.cs`), and force-include lists (`llms.txt`).
+* **`.gitignore` Support:** Automatically respects rules from the root `.gitignore` file (can be disabled via `-NoGitignore` or `"useGitignore": false`).
+* **Token Estimation & Summary:** Calculates approximate LLM token counts per bundle, prints a summary table to the console, and embeds total stats into `00_Structure.txt`.
 * **Local Configuration (`aipack.config.json`):** Customize rules per repository with a single `aipack -Init` command.
 * **CMD Wrapper (`aipack.cmd`):** Run codebase packing directly from Windows Command Prompt (`cmd.exe`) without manually invoking PowerShell.
 
@@ -49,6 +51,9 @@ aipack
 # Pack the entire codebase into a unified stream (codebase_All.txt or _001, _002 parts)
 aipack -SingleFile
 
+# Ignore .gitignore rules for a single run
+aipack -NoGitignore
+
 # Customize chunk size (in KB) and max files per bundle (0 disables limit)
 aipack -MaxFileSizeKB 150 -MaxFilesPerChunk 25
 
@@ -68,6 +73,7 @@ Running `aipack -Init` creates a configuration template in your project root whe
   "outputDir": "_ai-codebase",
   "maxFileSizeKB": 250,
   "maxFilesPerChunk": 40,
+  "useGitignore": true,
   "excludeDirs": [ "bin", "obj", ".vs", ".git", "node_modules" ],
   "excludePaths": [ "wwwroot/lib", "src/Web/wwwroot/vendor" ],
   "includeExts": [ ".cs", ".cshtml", ".razor", ".csproj", ".sln", ".json", ".xml", ".resx", ".js", ".css", ".ts", ".md", ".ps1", ".psm1", ".psd1" ],
