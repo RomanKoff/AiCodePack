@@ -5,12 +5,14 @@ function Export-AiCodebase {
     .DESCRIPTION
         Scans the current working directory, generates a full file tree (00_Structure.txt),
         and bundles source files into structured text chunks grouped by top-level directories
-        or into a single stream. Supports .gitignore rules, aipack.config.json, auto-chunking,
-        and approximate token estimation.
+        or into a single stream. Supports .gitignore rules, aipack.config.json, external files,
+        auto-chunking, and approximate token estimation.
     .PARAMETER OutputDir
         Target output directory name or relative path. Defaults to '_ai-codebase'.
     .PARAMETER ConfigPath
         Path to the JSON configuration file. Defaults to 'aipack.config.json' in the current directory.
+    .PARAMETER ExternalFiles
+        Optional list of relative paths to external files outside the current directory (e.g. '../Directory.Build.props').
     .PARAMETER MaxFileSizeKB
         Maximum size of a single output bundle in KB before splitting into _001, _002 parts. 0 disables limit.
     .PARAMETER MaxFilesPerChunk
@@ -24,12 +26,13 @@ function Export-AiCodebase {
     .EXAMPLE
         Export-AiCodebase
     .EXAMPLE
-        aipack -MaxFileSizeKB 150 -NoGitignore
+        aipack -ExternalFiles "../Directory.Build.props", "../Directory.Packages.props"
     #>
     [CmdletBinding()]
     param (
         [string]$OutputDir = "_ai-codebase",
         [string]$ConfigPath = "aipack.config.json",
+        [string[]]$ExternalFiles = @(),
         [int]$MaxFileSizeKB = 250,
         [int]$MaxFilesPerChunk = 40,
         [switch]$SingleFile,
@@ -45,6 +48,7 @@ function Export-AiCodebase {
         maxFileSizeKB     = $MaxFileSizeKB
         maxFilesPerChunk  = $MaxFilesPerChunk
         useGitignore      = $true
+        externalFiles     = @()
         excludeDirs       = @(
             "bin", "obj", ".vs", ".git", ".github", ".idea",
             "node_modules", "packages", "TestResults", "logs", "_temp"
@@ -114,11 +118,39 @@ function Export-AiCodebase {
     $effectiveUseGitignore = if ($NoGitignore) { $false } else { [bool]$config.useGitignore }
     $maxBytes = $effectiveMaxKB * 1024
 
+    $effectiveExternalPaths = @($config.externalFiles)
+    if ($PSBoundParameters.ContainsKey('ExternalFiles')) {
+        $effectiveExternalPaths += $ExternalFiles
+    }
+
     $outDirFullPath = if ([System.IO.Path]::IsPathRooted($effectiveOutDirName)) {
         $effectiveOutDirName
     }
     else {
         Join-Path $rootPath $effectiveOutDirName
+    }
+
+    # Helper to compute clean relative path (supports ../ for parent directories)
+    function Get-RelativePathFromRoot {
+        param ([string]$TargetFullPath)
+        $rootUri = New-Object System.Uri(($rootPath.TrimEnd('\') + '\'))
+        $targetUri = New-Object System.Uri($TargetFullPath)
+        return [System.Uri]::UnescapeDataString($rootUri.MakeRelativeUri($targetUri).ToString()).Replace('/', '\')
+    }
+
+    # Resolve external files
+    $resolvedExternalFiles = [System.Collections.Generic.List[System.IO.FileInfo]]::new()
+    $seenExternalFullPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+
+    foreach ($extRel in $effectiveExternalPaths) {
+        if ([string]::IsNullOrWhiteSpace($extRel)) { continue }
+        $candidateFull = [System.IO.Path]::GetFullPath((Join-Path $rootPath $extRel))
+        if ((Test-Path $candidateFull -PathType Leaf) -and $seenExternalFullPaths.Add($candidateFull)) {
+            $resolvedExternalFiles.Add((Get-Item $candidateFull))
+        }
+        else {
+            Write-Warning "External file not found: $extRel"
+        }
     }
 
     # Parse .gitignore rules if enabled
@@ -142,16 +174,15 @@ function Export-AiCodebase {
 
             $isAnchored = $trimmed.StartsWith("/") -or ($cleanPattern.IndexOf('/') -ge 0)
 
-            # Convert gitignore glob to regex
             $regexBody = [regex]::Escape($cleanPattern)
             $regexBody = $regexBody.Replace('\*\*/', '(.+/)?').Replace('/\*\*', '(/.+)?').Replace('\*\*', '.*')
             $regexBody = $regexBody.Replace('\*', '[^/]*').Replace('\?', '[^/]')
 
             $fullRegex = if ($isAnchored) {
-                if ($dirOnly) { "^$regexBody(/.*)?$" } else { "^$regexBody(/.*)?$" }
+                "^$regexBody(/.*)?$"
             }
             else {
-                if ($dirOnly) { "(^|.*/)$regexBody(/.*)?$" } else { "(^|.*/)$regexBody(/.*)?$" }
+                "(^|.*/)$regexBody(/.*)?$"
             }
 
             $gitignoreRules += [PSCustomObject]@{
@@ -204,7 +235,6 @@ function Export-AiCodebase {
             $ignoredByGit = $false
             foreach ($rule in $gitignoreRules) {
                 if ($rule.DirOnly -and (-not $IsDirectory)) {
-                    # DirOnly rule still matches files inside that directory via (/.*)?$
                     $parentDir = [System.IO.Path]::GetDirectoryName($unixRelPath)
                     if ([string]::IsNullOrEmpty($parentDir)) { continue }
                     if ($parentDir.Replace('\', '/') -match $rule.Regex) {
@@ -276,7 +306,7 @@ function Export-AiCodebase {
         $currentOutFile = Join-Path $outDirFullPath "$BaseName.txt"
 
         foreach ($file in $Files) {
-            $relPath = $file.FullName.Replace($rootPath + "\", "")
+            $relPath = Get-RelativePathFromRoot -TargetFullPath $file.FullName
             $rawContent = Get-Content -Path $file.FullName -Raw -Encoding utf8
             if ($null -eq $rawContent) { $rawContent = "" }
 
@@ -329,20 +359,28 @@ function Export-AiCodebase {
 
     # 1. Collect structure map
     $structFile = Join-Path $outDirFullPath "00_Structure.txt"
-    $treeLines = @(Get-ChildItem -Path $rootPath -Recurse -File | Where-Object { -not (Test-IsExcludedPath -FullPath $_.FullName -IsDirectory $false) } | ForEach-Object {
-        $_.FullName.Replace($rootPath + "\", "")
-    })
+    $externalTreeLines = @($resolvedExternalFiles | ForEach-Object { Get-RelativePathFromRoot -TargetFullPath $_.FullName })
+    $localTreeLines = @(Get-ChildItem -Path $rootPath -Recurse -File | Where-Object { -not (Test-IsExcludedPath -FullPath $_.FullName -IsDirectory $false) } | ForEach-Object {
+            $_.FullName.Replace($rootPath + "\", "")
+        })
+    $treeLines = $externalTreeLines + $localTreeLines
 
     if ($SingleFile) {
-        $allFiles = @(Get-ChildItem -Path $rootPath -Recurse -File | Where-Object { Test-ShouldIncludeFile $_ })
+        $localFiles = @(Get-ChildItem -Path $rootPath -Recurse -File | Where-Object { Test-ShouldIncludeFile $_ })
+        $allFiles = @($resolvedExternalFiles) + $localFiles
         Write-ChunkedFiles -Files $allFiles -BaseName "codebase_All"
     }
     else {
-        # 2. Root files
+        # 2. External files
+        if ($resolvedExternalFiles.Count -gt 0) {
+            Write-ChunkedFiles -Files $resolvedExternalFiles.ToArray() -BaseName "codebase_00_External"
+        }
+
+        # 3. Root files
         $rootFiles = @(Get-ChildItem -Path $rootPath -File | Where-Object { Test-ShouldIncludeFile $_ })
         Write-ChunkedFiles -Files $rootFiles -BaseName "codebase_00_Root"
 
-        # 3. Top-level directories
+        # 4. Top-level directories
         Get-ChildItem -Path $rootPath -Directory | Where-Object { -not (Test-IsExcludedPath -FullPath $_.FullName -IsDirectory $true) } | ForEach-Object {
             $dirName = $_.Name
             $dirFiles = @(Get-ChildItem -Path $_.FullName -Recurse -File | Where-Object { Test-ShouldIncludeFile $_ })

@@ -1,6 +1,6 @@
 @{
     RootModule        = 'AiCodePack.psm1'
-    ModuleVersion     = '1.1.1'
+    ModuleVersion     = '1.2.0'
     GUID              = '8f3e4a12-9b7c-4d2e-a1f0-5c8d9e2b3a4f'
     Author            = 'Roman Koff'
     CompanyName       = 'Community'
