@@ -1,0 +1,9 @@
+_ai-codebase/
+aipack.config.json
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+Thumbs.db
+.DS_Store
