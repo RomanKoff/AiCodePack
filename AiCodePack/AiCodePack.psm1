@@ -5,7 +5,7 @@ function Export-AiCodebase {
     .DESCRIPTION
         Scans the current working directory, generates a full file tree (00_Structure.txt),
         and bundles source files into structured text chunks grouped by top-level directories
-        or into a single stream. Supports .gitignore rules, aipack.config.json, external files,
+        or into a single stream. Uses unified .gitignore-style filtering, external file inclusion,
         auto-chunking, and approximate token estimation.
     .PARAMETER OutputDir
         Target output directory name or relative path. Defaults to '_ai-codebase'.
@@ -42,37 +42,29 @@ function Export-AiCodebase {
 
     $rootPath = $PWD.Path
 
-    # Default configuration
+    # Default configuration (v2.0 unified gitignore-style patterns)
     $config = [ordered]@{
         outputDir         = $OutputDir
         maxFileSizeKB     = $MaxFileSizeKB
         maxFilesPerChunk  = $MaxFilesPerChunk
         useGitignore      = $true
         externalFiles     = @()
-        excludeDirs       = @(
-            "bin", "obj", ".vs", ".git", ".github", ".idea",
-            "node_modules", "packages", "TestResults", "logs", "_temp"
-        )
-        excludePaths      = @(
-            "wwwroot/lib"
-        )
         includeExts       = @(
             ".cs", ".cshtml", ".razor", ".csproj", ".sln", ".slnx",
             ".props", ".targets", ".json", ".xml",
             ".resx", ".js", ".css", ".scss", ".ts", ".html", ".md",
             ".ps1", ".psm1", ".psd1"
         )
-        excludeExts       = @(
-            ".dll", ".exe", ".pdb", ".map"
-        )
         excludePatterns   = @(
-            "*.Designer.cs", "*.g.cs", "*.g.i.cs", "*.min.js", "*.min.css"
+            "bin/", "obj/", ".vs/", ".git/", ".github/", ".idea/",
+            "node_modules/", "packages/", "TestResults/", "logs/", "_temp/",
+            "/wwwroot/lib/",
+            "*.Designer.cs", "*.g.cs", "*.g.i.cs", "*.min.js", "*.min.css",
+            "*.dll", "*.exe", "*.pdb", "*.map",
+            "package-lock.json", "yarn.lock", "aipack.cmd"
         )
         forceIncludeNames = @(
             "llms.txt", ".editorconfig"
-        )
-        forceExcludeNames = @(
-            "package-lock.json", "yarn.lock", "aipack.cmd"
         )
     }
 
@@ -153,138 +145,115 @@ function Export-AiCodebase {
         }
     }
 
-    # Parse .gitignore rules if enabled
-    $gitignoreRules = @()
+    # Unified gitignore-style pattern compiler
+    function ConvertTo-IgnoreRule {
+        param ([string]$RawPattern)
+
+        $trimmed = $RawPattern.Trim()
+        if ([string]::IsNullOrWhiteSpace($trimmed) -or $trimmed.StartsWith("#")) { return $null }
+
+        $isNegation = $false
+        if ($trimmed.StartsWith("!")) {
+            $isNegation = $true
+            $trimmed = $trimmed.Substring(1).Trim()
+        }
+
+        $dirOnly = $trimmed.EndsWith("/")
+        $cleanPattern = $trimmed.Trim([char[]]@('\', '/')).Replace('\', '/')
+        if ([string]::IsNullOrWhiteSpace($cleanPattern)) { return $null }
+
+        $isAnchored = $trimmed.StartsWith("/") -or ($cleanPattern.IndexOf('/') -ge 0)
+
+        $regexBody = [regex]::Escape($cleanPattern)
+        $regexBody = $regexBody.Replace('\*\*/', '(.+/)?').Replace('/\*\*', '(/.+)?').Replace('\*\*', '.*')
+        $regexBody = $regexBody.Replace('\*', '[^/]*').Replace('\?', '[^/]')
+
+        $fullRegex = if ($isAnchored) {
+            "^$regexBody(/.*)?$"
+        }
+        else {
+            "(^|.*/)$regexBody(/.*)?$"
+        }
+
+        return [PSCustomObject]@{
+            Regex      = $fullRegex
+            IsNegation = $isNegation
+            DirOnly    = $dirOnly
+        }
+    }
+
+    # Compile rules: .gitignore first, then config excludePatterns (so config overrides .gitignore)
+    $ignoreRules = [System.Collections.Generic.List[PSCustomObject]]::new()
+
     $gitignorePath = Join-Path $rootPath ".gitignore"
     if ($effectiveUseGitignore -and (Test-Path $gitignorePath)) {
-        $rawLines = Get-Content -Path $gitignorePath -Encoding utf8
-        foreach ($line in $rawLines) {
-            $trimmed = $line.Trim()
-            if ([string]::IsNullOrWhiteSpace($trimmed) -or $trimmed.StartsWith("#")) { continue }
-
-            $isNegation = $false
-            if ($trimmed.StartsWith("!")) {
-                $isNegation = $true
-                $trimmed = $trimmed.Substring(1).Trim()
-            }
-
-            $dirOnly = $trimmed.EndsWith("/")
-            $cleanPattern = $trimmed.Trim([char[]]@('\', '/')).Replace('\', '/')
-            if ([string]::IsNullOrWhiteSpace($cleanPattern)) { continue }
-
-            $isAnchored = $trimmed.StartsWith("/") -or ($cleanPattern.IndexOf('/') -ge 0)
-
-            $regexBody = [regex]::Escape($cleanPattern)
-            $regexBody = $regexBody.Replace('\*\*/', '(.+/)?').Replace('/\*\*', '(/.+)?').Replace('\*\*', '.*')
-            $regexBody = $regexBody.Replace('\*', '[^/]*').Replace('\?', '[^/]')
-
-            $fullRegex = if ($isAnchored) {
-                "^$regexBody(/.*)?$"
-            }
-            else {
-                "(^|.*/)$regexBody(/.*)?$"
-            }
-
-            $gitignoreRules += [PSCustomObject]@{
-                Regex      = $fullRegex
-                IsNegation = $isNegation
-                DirOnly    = $dirOnly
+        $gitCount = 0
+        foreach ($line in (Get-Content -Path $gitignorePath -Encoding utf8)) {
+            $rule = ConvertTo-IgnoreRule -RawPattern $line
+            if ($null -ne $rule) {
+                $ignoreRules.Add($rule)
+                $gitCount++
             }
         }
-        Write-Host "Applied .gitignore rules ($($gitignoreRules.Count) patterns)" -ForegroundColor Cyan
+        Write-Host "Applied .gitignore rules ($gitCount patterns)" -ForegroundColor Cyan
     }
 
-    # Prepare exclusion lists
-    $allExcludeDirNames = @($config.excludeDirs)
-    if (-not [System.IO.Path]::IsPathRooted($effectiveOutDirName)) {
-        $topOutSegment = $effectiveOutDirName.Trim([char[]]@('\', '/')).Split([char[]]@('\', '/'))[0]
-        if ($topOutSegment -and ($allExcludeDirNames -notcontains $topOutSegment)) {
-            $allExcludeDirNames += $topOutSegment
+    foreach ($pat in @($config.excludePatterns)) {
+        $rule = ConvertTo-IgnoreRule -RawPattern $pat
+        if ($null -ne $rule) {
+            $ignoreRules.Add($rule)
         }
     }
-
-    $normalizedExcludePaths = @($config.excludePaths) | ForEach-Object {
-        $_.Trim([char[]]@('\', '/')).Replace('/', '\')
-    } | Where-Object { $_ -ne '' }
 
     $configFileName = [System.IO.Path]::GetFileName($fullConfigPath)
 
-    function Test-IsExcludedPath {
+    function Test-IsExcludedItem {
         param (
             [string]$FullPath,
             [bool]$IsDirectory = $false
         )
 
+        # Always exclude output directory and config files
         if ($FullPath.StartsWith($outDirFullPath, [System.StringComparison]::OrdinalIgnoreCase)) {
             return $true
         }
-
         if ($FullPath.Equals($fullConfigPath, [System.StringComparison]::OrdinalIgnoreCase)) {
             return $true
         }
 
         $relPath = $FullPath.Replace($rootPath + "\", "")
-        $segments = $relPath.Split('\')
+        $unixRelPath = $relPath.Replace('\', '/')
 
-        foreach ($segment in $segments) {
-            if ($allExcludeDirNames -contains $segment) { return $true }
-        }
-
-        foreach ($exPath in $normalizedExcludePaths) {
-            if ($relPath -eq $exPath -or $relPath.StartsWith("$exPath\", [System.StringComparison]::OrdinalIgnoreCase)) {
+        if (-not $IsDirectory) {
+            $fileName = [System.IO.Path]::GetFileName($FullPath)
+            if ($fileName -ieq $configFileName -or $fileName -ieq "aipack.config.json") {
                 return $true
             }
         }
 
-        if ($gitignoreRules.Count -gt 0) {
-            $unixRelPath = $relPath.Replace('\', '/')
-            $ignoredByGit = $false
-            foreach ($rule in $gitignoreRules) {
-                if ($rule.DirOnly -and (-not $IsDirectory)) {
-                    $parentDir = [System.IO.Path]::GetDirectoryName($unixRelPath)
-                    if ([string]::IsNullOrEmpty($parentDir)) { continue }
-                    if ($parentDir.Replace('\', '/') -match $rule.Regex) {
-                        $ignoredByGit = -not $rule.IsNegation
-                    }
-                }
-                else {
-                    if ($unixRelPath -match $rule.Regex) {
-                        $ignoredByGit = -not $rule.IsNegation
-                    }
+        $isIgnored = $false
+        foreach ($rule in $ignoreRules) {
+            if ($rule.DirOnly -and (-not $IsDirectory)) {
+                $parentDir = [System.IO.Path]::GetDirectoryName($unixRelPath)
+                if ([string]::IsNullOrEmpty($parentDir)) { continue }
+                if ($parentDir.Replace('\', '/') -match $rule.Regex) {
+                    $isIgnored = -not $rule.IsNegation
                 }
             }
-            if ($ignoredByGit) { return $true }
+            else {
+                if ($unixRelPath -match $rule.Regex) {
+                    $isIgnored = -not $rule.IsNegation
+                }
+            }
         }
 
-        return $false
-    }
-
-    function Test-IsExcludedFile {
-        param ([System.IO.FileInfo]$File)
-
-        if (Test-IsExcludedPath -FullPath $File.FullName -IsDirectory $false) { return $true }
-
-        $name = $File.Name
-        $ext = $File.Extension
-
-        if ($name -ieq $configFileName -or $name -ieq "aipack.config.json") { return $true }
-        if ($config.forceExcludeNames -contains $name) { return $true }
-
-        foreach ($pattern in $config.excludePatterns) {
-            if ($name -like $pattern) { return $true }
-        }
-
-        if ($config.forceIncludeNames -contains $name) { return $false }
-
-        if ($config.excludeExts -contains $ext) { return $true }
-
-        return $false
+        return $isIgnored
     }
 
     function Test-ShouldIncludeFile {
         param ([System.IO.FileInfo]$File)
 
-        if (Test-IsExcludedFile -File $File) { return $false }
+        if (Test-IsExcludedItem -FullPath $File.FullName -IsDirectory $false) { return $false }
 
         if ($config.forceIncludeNames -contains $File.Name) { return $true }
 
@@ -377,7 +346,7 @@ function Export-AiCodebase {
     # 1. Collect structure map
     $structFile = Join-Path $outDirFullPath "00_Structure.txt"
     $externalTreeLines = @($resolvedExternalFiles | ForEach-Object { Get-RelativePathFromRoot -TargetFullPath $_.FullName })
-    $localTreeLines = @(Get-ChildItem -Path $rootPath -Recurse -File | Where-Object { -not (Test-IsExcludedFile -File $_) } | ForEach-Object {
+    $localTreeLines = @(Get-ChildItem -Path $rootPath -Recurse -File | Where-Object { -not (Test-IsExcludedItem -FullPath $_.FullName -IsDirectory $false) } | ForEach-Object {
             $_.FullName.Replace($rootPath + "\", "")
         })
     $treeLines = $externalTreeLines + $localTreeLines
@@ -398,7 +367,7 @@ function Export-AiCodebase {
         Write-ChunkedFiles -Files $rootFiles -BaseName "codebase_00_Root"
 
         # 4. Top-level directories
-        Get-ChildItem -Path $rootPath -Directory | Where-Object { -not (Test-IsExcludedPath -FullPath $_.FullName -IsDirectory $true) } | ForEach-Object {
+        Get-ChildItem -Path $rootPath -Directory | Where-Object { -not (Test-IsExcludedItem -FullPath $_.FullName -IsDirectory $true) } | ForEach-Object {
             $dirName = $_.Name
             $dirFiles = @(Get-ChildItem -Path $_.FullName -Recurse -File | Where-Object { Test-ShouldIncludeFile $_ })
             Write-ChunkedFiles -Files $dirFiles -BaseName "codebase_$dirName"

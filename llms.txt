@@ -3,7 +3,7 @@
 > Lightweight, zero-dependency pure PowerShell module (`Export-AiCodebase` / `aipack`) that packs project directory trees into structured, chunked text files for LLM context analysis.
 
 ## Core Files
-- [AiCodePack/AiCodePack.psm1](AiCodePack/AiCodePack.psm1): Main module logic including `.gitignore` parser, file filtering, external file inclusion, chunking engine, and token estimator.
+- [AiCodePack/AiCodePack.psm1](AiCodePack/AiCodePack.psm1): Main module logic including unified `.gitignore`-style filtering (`ConvertTo-IgnoreRule`), external file inclusion, chunking engine, and token estimator.
 - [AiCodePack/AiCodePack.psd1](AiCodePack/AiCodePack.psd1): PowerShell module manifest and metadata for PowerShell Gallery.
 - [AiCodePack/aipack.cmd](AiCodePack/aipack.cmd): Windows CMD batch wrapper for `Export-AiCodebase`.
 - [README.md](README.md): Full English documentation, installation, CLI parameters, and `aipack.config.json` schema.
@@ -14,4 +14,4 @@
 - Generates `00_Structure.txt` containing a clean filtered file tree and approximate total LLM token count.
 - Groups source code into `codebase_00_External.txt`, `codebase_00_Root.txt`, and `codebase_<TopLevelDir>.txt` (or `codebase_All.txt` with `-SingleFile`).
 - Automatically splits oversized bundles into `_001`, `_002` numbered chunks based on `maxFileSizeKB` (default 250 KB) and `maxFilesPerChunk` (default 40).
-- Supports `.gitignore` rules (`useGitignore`), per-project JSON config (`aipack -Init`), exact path exclusions (`excludePaths`), and external parent files (`externalFiles`).
+- Uses a unified `.gitignore`-style rule engine (`useGitignore` + `excludePatterns` in `aipack.config.json`) paired with `includeExts` whitelist and `externalFiles` support.
