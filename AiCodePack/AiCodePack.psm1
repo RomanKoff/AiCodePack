@@ -5,26 +5,30 @@ function Export-AiCodebase {
     .DESCRIPTION
         Scans the current working directory, generates a full file tree (00_Structure.txt),
         and bundles source files into structured text chunks grouped by top-level directories
-        or into a single file. Supports filtering via aipack.config.json.
+        or into a single stream, automatically splitting oversized bundles into numbered parts.
     .PARAMETER OutputDir
         Target output directory name or relative path. Defaults to '_ai-codebase'.
     .PARAMETER ConfigPath
         Path to the JSON configuration file. Defaults to 'aipack.config.json' in the current directory.
+    .PARAMETER MaxFileSizeKB
+        Maximum size of a single output bundle in KB before splitting into _001, _002 parts. 0 disables limit.
+    .PARAMETER MaxFilesPerChunk
+        Maximum number of source files per output bundle before splitting. 0 disables limit.
     .PARAMETER SingleFile
-        If specified, packs all matching files into a single 'codebase_All.txt' file instead of splitting by top-level folders.
+        If specified, packs all matching files into a unified stream (codebase_All.txt / codebase_All_001.txt).
     .PARAMETER Init
         Generates a default 'aipack.config.json' file in the current working directory and exits.
     .EXAMPLE
         Export-AiCodebase
     .EXAMPLE
-        aipack -Init
-    .EXAMPLE
-        aipack -SingleFile -OutputDir "_context"
+        aipack -MaxFileSizeKB 150 -MaxFilesPerChunk 25
     #>
     [CmdletBinding()]
     param (
         [string]$OutputDir = "_ai-codebase",
         [string]$ConfigPath = "aipack.config.json",
+        [int]$MaxFileSizeKB = 250,
+        [int]$MaxFilesPerChunk = 40,
         [switch]$SingleFile,
         [switch]$Init
     )
@@ -34,6 +38,8 @@ function Export-AiCodebase {
     # Default configuration
     $config = [ordered]@{
         outputDir         = $OutputDir
+        maxFileSizeKB     = $MaxFileSizeKB
+        maxFilesPerChunk  = $MaxFilesPerChunk
         excludeDirs       = @(
             "bin", "obj", ".vs", ".git", ".github", ".idea",
             "node_modules", "packages", "TestResults", "logs", "_temp"
@@ -96,13 +102,11 @@ function Export-AiCodebase {
         }
     }
 
-    # CLI -OutputDir overrides config if explicitly passed
-    $effectiveOutDirName = if ($PSBoundParameters.ContainsKey('OutputDir')) {
-        $OutputDir
-    }
-    else {
-        $config.outputDir
-    }
+    # CLI parameters override config values if explicitly passed
+    $effectiveOutDirName = if ($PSBoundParameters.ContainsKey('OutputDir')) { $OutputDir } else { $config.outputDir }
+    $effectiveMaxKB = if ($PSBoundParameters.ContainsKey('MaxFileSizeKB')) { $MaxFileSizeKB } else { [int]$config.maxFileSizeKB }
+    $effectiveMaxFiles = if ($PSBoundParameters.ContainsKey('MaxFilesPerChunk')) { $MaxFilesPerChunk } else { [int]$config.maxFilesPerChunk }
+    $maxBytes = $effectiveMaxKB * 1024
 
     $outDirFullPath = if ([System.IO.Path]::IsPathRooted($effectiveOutDirName)) {
         $effectiveOutDirName
@@ -168,15 +172,51 @@ function Export-AiCodebase {
         return ($config.includeExts -contains $ext)
     }
 
-    function Write-FileEntry {
+    function Write-ChunkedFiles {
         param (
-            [System.IO.FileInfo]$File,
-            [string]$TargetOutFile
+            [System.IO.FileInfo[]]$Files,
+            [string]$BaseName
         )
-        $relPath = $File.FullName.Replace($rootPath + "\", "")
-        $header = "`n================================================================================`nFILE: $relPath`n================================================================================"
-        $header | Out-File -FilePath $TargetOutFile -Append -Encoding utf8
-        Get-Content -Path $File.FullName -Raw -Encoding utf8 | Out-File -FilePath $TargetOutFile -Append -Encoding utf8
+
+        if (-not $Files -or $Files.Count -eq 0) { return }
+
+        $chunkIndex = 1
+        $currentFilesCount = 0
+        $currentBytes = 0
+        $isSplit = $false
+        $currentOutFile = Join-Path $outDirFullPath "$BaseName.txt"
+
+        foreach ($file in $Files) {
+            $relPath = $file.FullName.Replace($rootPath + "\", "")
+            $rawContent = Get-Content -Path $file.FullName -Raw -Encoding utf8
+            if ($null -eq $rawContent) { $rawContent = "" }
+
+            $header = "`n================================================================================`nFILE: $relPath`n================================================================================"
+            $entryText = "$header`n$rawContent"
+            $entryBytes = [System.Text.Encoding]::UTF8.GetByteCount($entryText)
+
+            $exceedsSize = ($maxBytes -gt 0) -and (($currentBytes + $entryBytes) -gt $maxBytes)
+            $exceedsCount = ($effectiveMaxFiles -gt 0) -and (($currentFilesCount + 1) -gt $effectiveMaxFiles)
+
+            if ($currentFilesCount -gt 0 -and ($exceedsSize -or $exceedsCount)) {
+                if (-not $isSplit) {
+                    $firstChunkPath = Join-Path $outDirFullPath ("{0}_001.txt" -f $BaseName)
+                    Move-Item -Path $currentOutFile -Destination $firstChunkPath -Force
+                    $isSplit = $true
+                }
+
+                $chunkIndex++
+                $currentOutFile = Join-Path $outDirFullPath ("{0}_{1:D3}.txt" -f $BaseName, $chunkIndex)
+                $currentFilesCount = 0
+                $currentBytes = 0
+            }
+
+            $header | Out-File -FilePath $currentOutFile -Append -Encoding utf8
+            $rawContent | Out-File -FilePath $currentOutFile -Append -Encoding utf8
+
+            $currentFilesCount++
+            $currentBytes += $entryBytes
+        }
     }
 
     # Prepare output directory
@@ -194,29 +234,19 @@ function Export-AiCodebase {
     } | Out-File -FilePath $structFile -Encoding utf8
 
     if ($SingleFile) {
-        $singleOutFile = Join-Path $outDirFullPath "codebase_All.txt"
-        Get-ChildItem -Path $rootPath -Recurse -File | Where-Object { Test-ShouldIncludeFile $_ } | ForEach-Object {
-            Write-FileEntry -File $_ -TargetOutFile $singleOutFile
-        }
+        $allFiles = @(Get-ChildItem -Path $rootPath -Recurse -File | Where-Object { Test-ShouldIncludeFile $_ })
+        Write-ChunkedFiles -Files $allFiles -BaseName "codebase_All"
     }
     else {
         # 2. Root files
-        $rootFiles = Get-ChildItem -Path $rootPath -File | Where-Object { Test-ShouldIncludeFile $_ }
-        if ($rootFiles) {
-            $rootOutFile = Join-Path $outDirFullPath "codebase_00_Root.txt"
-            $rootFiles | ForEach-Object {
-                Write-FileEntry -File $_ -TargetOutFile $rootOutFile
-            }
-        }
+        $rootFiles = @(Get-ChildItem -Path $rootPath -File | Where-Object { Test-ShouldIncludeFile $_ })
+        Write-ChunkedFiles -Files $rootFiles -BaseName "codebase_00_Root"
 
         # 3. Top-level directories
         Get-ChildItem -Path $rootPath -Directory | Where-Object { -not (Test-IsExcludedPath $_.FullName) } | ForEach-Object {
             $dirName = $_.Name
-            $dirOutFile = Join-Path $outDirFullPath "codebase_$dirName.txt"
-
-            Get-ChildItem -Path $_.FullName -Recurse -File | Where-Object { Test-ShouldIncludeFile $_ } | ForEach-Object {
-                Write-FileEntry -File $_ -TargetOutFile $dirOutFile
-            }
+            $dirFiles = @(Get-ChildItem -Path $_.FullName -Recurse -File | Where-Object { Test-ShouldIncludeFile $_ })
+            Write-ChunkedFiles -Files $dirFiles -BaseName "codebase_$dirName"
         }
     }
 
