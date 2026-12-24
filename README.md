@@ -40,6 +40,14 @@ if (userPath -notlike "*cmdDir*") {
 
 *(Restart `cmd.exe` after running this. Note: because PowerShell Gallery installs modules into versioned folders like `...\AiCodePack\2.0.0`, you can alternatively copy `aipack.cmd` once into any permanent folder already in your `PATH`, such as `C:\Tools`).*
 
+### Updating to the latest version
+```powershell
+Update-Module -Name AiCodePack
+Remove-Module -Name AiCodePack -Force -ErrorAction SilentlyContinue
+Import-Module -Name AiCodePack
+Get-Module AiCodePack | Select-Object Name, Version
+```
+
 ## Usage
 
 Navigate to your project root directory and run:
