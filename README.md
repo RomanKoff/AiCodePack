@@ -1,7 +1,7 @@
 # AiCodePack
 
-[![PowerShell Gallery Version](https://shields.io/powershellgallery/v/AiCodePack?logo=powershell&label=PSGallery)](https://powershellgallery.com/packages/AiCodePack)
-[![PowerShell Gallery Downloads](https://shields.io/powershellgallery/dt/AiCodePack?logo=powershell&label=Downloads)](https://powershellgallery.com/packages/AiCodePack)
+[![PowerShell Gallery Version](https://shields.io/powershellgallery/v/AiCodePack?logo=powershell&label=PSGallery&v2.1.0)](https://powershellgallery.com/packages/AiCodePack)
+[![PowerShell Gallery Downloads](https://shields.io/powershellgallery/dt/AiCodePack?logo=powershell&label=Downloads&v2.1.0)](https://powershellgallery.com/packages/AiCodePack)
 
 EN | [RU](README.ru.md)
 
