@@ -85,21 +85,34 @@ aipack -Init
     "../Directory.Packages.props"
   ],
   "includeExts": [
-    ".cs", ".cshtml", ".razor", ".csproj", ".sln", ".slnx",
-    ".props", ".targets", ".json", ".xml",
-    ".resx", ".js", ".css", ".scss", ".ts", ".html", ".md",
-    ".ps1", ".psm1", ".psd1"
+    ".cs", ".cshtml", ".razor", ".fs", ".vb",
+    ".csproj", ".fsproj", ".vbproj", ".sln", ".slnx",
+    ".props", ".targets", ".resx",
+    ".html", ".htm", ".css", ".scss", ".sass", ".less",
+    ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".tsx",
+    ".vue", ".svelte", ".astro",
+    ".json", ".jsonc", ".xml", ".xsd", ".xsl", ".xslt",
+    ".yml", ".yaml", ".toml", ".ini", ".env", ".config",
+    ".md", ".mdx", ".txt", ".sql", ".graphql", ".gql", ".proto", ".http",
+    ".ps1", ".psm1", ".psd1", ".sh", ".bash", ".zsh", ".cmd", ".bat",
+    ".dockerfile", ".tf", ".hcl",
+    ".py", ".pyi", ".go", ".mod", ".sum", ".rs",
+    ".java", ".kt", ".kts", ".scala", ".gradle",
+    ".c", ".h", ".cpp", ".hpp", ".cc", ".cxx",
+    ".php", ".rb", ".swift", ".dart", ".lua", ".r"
   ],
   "excludePatterns": [
-    "bin/", "obj/", ".vs/", ".git/", ".github/", ".idea/",
+    "bin/", "obj/", ".vs/", ".git/", ".github/", ".idea/", ".vscode/",
     "node_modules/", "packages/", "TestResults/", "logs/", "_temp/",
+    "dist/", "build/", "out/", "target/", ".next/", ".nuxt/",
+    "__pycache__/", ".venv/", "venv/", ".pytest_cache/", ".mypy_cache/", "*.egg-info/",
     "/wwwroot/lib/",
     "*.Designer.cs", "*.g.cs", "*.g.i.cs", "*.min.js", "*.min.css",
-    "*.dll", "*.exe", "*.pdb", "*.map",
-    "package-lock.json", "yarn.lock", "aipack.cmd"
+    "*.dll", "*.exe", "*.pdb", "*.map", "*.pyc", "*.pyo",
+    "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "poetry.lock", "aipack.cmd"
   ],
   "forceIncludeNames": [
-    "llms.txt", ".editorconfig"
+    "llms.txt", ".editorconfig", "Dockerfile", "Makefile", ".gitignore", ".gitattributes"
   ]
 }
 ```

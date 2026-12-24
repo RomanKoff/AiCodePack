@@ -50,21 +50,42 @@ function Export-AiCodebase {
         useGitignore      = $true
         externalFiles     = @()
         includeExts       = @(
-            ".cs", ".cshtml", ".razor", ".csproj", ".sln", ".slnx",
-            ".props", ".targets", ".json", ".xml", ".xsd",
-            ".resx", ".js", ".css", ".scss", ".ts", ".html", ".md",
-            ".ps1", ".psm1", ".psd1"
+            # .NET & MSBuild
+            ".cs", ".cshtml", ".razor", ".fs", ".vb",
+            ".csproj", ".fsproj", ".vbproj", ".sln", ".slnx",
+            ".props", ".targets", ".resx",
+            # Web & Frontend
+            ".html", ".htm", ".css", ".scss", ".sass", ".less",
+            ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".tsx",
+            ".vue", ".svelte", ".astro",
+            # Data, Config & Docs
+            ".json", ".jsonc", ".xml", ".xsd", ".xsl", ".xslt",
+            ".yml", ".yaml", ".toml", ".ini", ".env", ".config",
+            ".md", ".mdx", ".txt", ".sql", ".graphql", ".gql", ".proto", ".http",
+            # Scripts & DevOps
+            ".ps1", ".psm1", ".psd1", ".sh", ".bash", ".zsh", ".cmd", ".bat",
+            ".dockerfile", ".tf", ".hcl",
+            # Python, Go, Rust, JVM, C/C++, PHP, Ruby, Swift, Dart
+            ".py", ".pyi", ".go", ".mod", ".sum", ".rs",
+            ".java", ".kt", ".kts", ".scala", ".gradle",
+            ".c", ".h", ".cpp", ".hpp", ".cc", ".cxx",
+            ".php", ".rb", ".swift", ".dart", ".lua", ".r"
         )
         excludePatterns   = @(
-            "bin/", "obj/", ".vs/", ".git/", ".github/", ".idea/",
+            # IDE, VCS & Build outputs
+            "bin/", "obj/", ".vs/", ".git/", ".github/", ".idea/", ".vscode/",
             "node_modules/", "packages/", "TestResults/", "logs/", "_temp/",
+            "dist/", "build/", "out/", "target/", ".next/", ".nuxt/",
+            # Python & Virtual environments
+            "__pycache__/", ".venv/", "venv/", ".pytest_cache/", ".mypy_cache/", "*.egg-info/",
+            # Specific paths & generated/minified files
             "/wwwroot/lib/",
             "*.Designer.cs", "*.g.cs", "*.g.i.cs", "*.min.js", "*.min.css",
-            "*.dll", "*.exe", "*.pdb", "*.map",
-            "package-lock.json", "yarn.lock", "aipack.cmd"
+            "*.dll", "*.exe", "*.pdb", "*.map", "*.pyc", "*.pyo",
+            "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "poetry.lock", "aipack.cmd"
         )
         forceIncludeNames = @(
-            "llms.txt", ".editorconfig"
+            "llms.txt", ".editorconfig", "Dockerfile", "Makefile", ".gitignore", ".gitattributes"
         )
     }
 
